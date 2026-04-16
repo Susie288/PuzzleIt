@@ -1,9 +1,11 @@
 "use client"
 
+// ── Imports ────────────────────────────────────────────────────────────────
 import { useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { signIn } from "next-auth/react"
+// ↑ signIn from next-auth/react has been removed — OAuth is now handled
+//   entirely through Supabase via the useAuth() hook below.
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/lib/auth-context"
@@ -11,35 +13,64 @@ import { Eye, EyeOff, Mail, Lock } from "lucide-react"
 
 export default function LoginPage() {
   const router = useRouter()
-  const { login } = useAuth()
-  const [isLoading, setIsLoading] = useState(false)
-  const [oauthLoading, setOauthLoading] = useState<"apple" | "google" | "facebook" | null>(null)
-  const [showPassword, setShowPassword] = useState(false)
-  const [formData, setFormData] = useState({
-    email: "",
-    password: "",
-  })
 
+  // ── Pull all auth methods from Supabase auth context ──────────────────
+  // login()            → email + password via supabase.auth.signInWithPassword()
+  // loginWithGoogle()  → OAuth redirect via supabase.auth.signInWithOAuth()
+  // loginWithFacebook/Apple → same OAuth flow for their respective providers
+  const { login, loginWithGoogle, loginWithFacebook, loginWithApple } = useAuth()
+
+  // ── UI state ──────────────────────────────────────────────────────────────
+  // isLoading    → true while email/password login request is in flight
+  const [isLoading, setIsLoading] = useState(false)
+
+  // oauthLoading → tracks which OAuth button was clicked so only that
+  //                button shows a spinner; null means no flow is active
+  const [oauthLoading, setOauthLoading] = useState<"apple" | "google" | "facebook" | null>(null)
+
+  // showPassword → toggles the password field between hidden and visible
+  const [showPassword, setShowPassword] = useState(false)
+
+  // error → displays a user-friendly message on login failure
+  const [error, setError] = useState<string | null>(null)
+
+  // formData → controlled inputs kept in sync with the form fields
+  const [formData, setFormData] = useState({ email: "", password: "" })
+
+  // ── Email / Password submit ───────────────────────────────────────────────
+  // Calls Supabase signInWithPassword() via the auth context.
+  // On success, navigates to /dashboard.
+  // On failure, shows the error message returned by Supabase.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
+    setError(null)
     try {
       await login(formData.email, formData.password)
       router.push("/dashboard")
-    } catch (error) {
-      console.error("Login failed:", error)
+    } catch (err) {
+      // auth-context throws user-friendly messages — display them directly
+      setError(err instanceof Error ? err.message : "Login failed. Please try again.")
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleOAuth = async (provider: "apple" | "google" | "facebook") => {
+  // ── OAuth handler ─────────────────────────────────────────────────────────
+  // Calls the matching Supabase OAuth method from auth-context.
+  // Each method calls supabase.auth.signInWithOAuth() which redirects
+  // the user to the provider's consent screen, then back to /dashboard.
+  // Note: setOauthLoading(null) in finally only runs if the call throws
+  // before redirecting — on success the page navigates away entirely.
+  const handleOAuth = async (provider: "google" ) => {
     setOauthLoading(provider)
+    setError(null)
     try {
-      await signIn(provider, { callbackUrl: "/dashboard" })
-    } catch (error) {
-      console.error(`${provider} sign-in failed:`, error)
-    } finally {
+      if (provider === "google")   await loginWithGoogle()
+      
+    
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `${provider} sign-in failed.`)
       setOauthLoading(null)
     }
   }
@@ -47,6 +78,8 @@ export default function LoginPage() {
   return (
     <div className="mx-auto max-w-md">
       <div className="rounded-3xl bg-card p-8 shadow-xl shadow-primary/5">
+
+        {/* ── Heading ───────────────────────────────────────────────────────── */}
         <div className="text-center">
           <h1 className="font-serif text-2xl font-semibold text-foreground">
             Welcome Back to Your Memories
@@ -56,7 +89,23 @@ export default function LoginPage() {
           </p>
         </div>
 
+        {/* ── Error banner ───────────────────────────────────────────────────
+            Shown when either email/password or OAuth login fails.
+            Hidden by default (error is null).
+        ──────────────────────────────────────────────────────────────────── */}
+        {error && (
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-800 dark:bg-red-950 dark:text-red-400">
+            {error}
+          </div>
+        )}
+
+        {/* ── Email / Password form ──────────────────────────────────────────
+            Controlled form — every keystroke updates formData state.
+            Submitted via handleSubmit which calls Supabase directly.
+        ──────────────────────────────────────────────────────────────────── */}
         <form onSubmit={handleSubmit} className="mt-8 space-y-4">
+
+          {/* Email field */}
           <div className="space-y-2">
             <label htmlFor="email" className="text-sm font-medium text-foreground">
               Email Address
@@ -75,6 +124,7 @@ export default function LoginPage() {
             </div>
           </div>
 
+          {/* Password field */}
           <div className="space-y-2">
             <label htmlFor="password" className="text-sm font-medium text-foreground">
               Password
@@ -90,6 +140,7 @@ export default function LoginPage() {
                 className="rounded-xl border-border bg-input pl-11 pr-11 py-5"
                 required
               />
+              {/* Show/hide toggle — type="button" prevents accidental form submit */}
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
@@ -100,6 +151,7 @@ export default function LoginPage() {
             </div>
           </div>
 
+          {/* Forgot password link */}
           <div className="flex items-center justify-end">
             <Link
               href="/forgot-password"
@@ -109,6 +161,7 @@ export default function LoginPage() {
             </Link>
           </div>
 
+          {/* Submit button — disabled while loading to prevent double-submit */}
           <Button
             type="submit"
             disabled={isLoading}
@@ -118,6 +171,7 @@ export default function LoginPage() {
           </Button>
         </form>
 
+        {/* ── Divider ───────────────────────────────────────────────────────── */}
         <div className="mt-6">
           <div className="relative">
             <div className="absolute inset-0 flex items-center">
@@ -128,23 +182,16 @@ export default function LoginPage() {
             </div>
           </div>
 
+          {/* ── OAuth buttons ──────────────────────────────────────────────────
+              Each button calls handleOAuth() with its provider name.
+              All three disable while any OAuth flow is active to prevent
+              triggering two providers simultaneously.
+              Only the clicked button shows a spinner — the others just dim.
+          ──────────────────────────────────────────────────────────────────── */}
           <div className="mt-6 grid grid-cols-3 gap-3">
-            {/* Apple */}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={oauthLoading !== null}
-              onClick={() => handleOAuth("apple")}
-              className="rounded-xl border-border py-5 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {oauthLoading === "apple" ? (
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
-              ) : (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M18.71 19.5C17.88 20.74 17 21.95 15.66 21.97C14.32 22 13.89 21.18 12.37 21.18C10.84 21.18 10.37 21.95 9.1 22C7.79 22.05 6.8 20.68 5.96 19.47C4.25 17 2.94 12.45 4.7 9.39C5.57 7.87 7.13 6.91 8.82 6.88C10.1 6.86 11.32 7.75 12.11 7.75C12.89 7.75 14.37 6.68 15.92 6.84C16.57 6.87 18.39 7.1 19.56 8.82C19.47 8.88 17.39 10.1 17.41 12.63C17.44 15.65 20.06 16.66 20.09 16.67C20.06 16.74 19.67 18.11 18.71 19.5ZM13 3.5C13.73 2.67 14.94 2.04 15.94 2C16.07 3.17 15.6 4.35 14.9 5.19C14.21 6.04 13.07 6.7 11.95 6.61C11.8 5.46 12.36 4.26 13 3.5Z"/>
-                </svg>
-              )}
-            </Button>
+
+         
+            
 
             {/* Google */}
             <Button
@@ -157,7 +204,8 @@ export default function LoginPage() {
               {oauthLoading === "google" ? (
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
               ) : (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
+                // Official Google G logo — uses brand colours per Google guidelines
+                <svg className="h-5 w-5" viewBox="0 0 24 24">
                   <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
                   <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
                   <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
@@ -166,31 +214,19 @@ export default function LoginPage() {
               )}
             </Button>
 
-            {/* Facebook */}
-            <Button
-              type="button"
-              variant="outline"
-              disabled={oauthLoading !== null}
-              onClick={() => handleOAuth("facebook")}
-              className="rounded-xl border-border py-5 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {oauthLoading === "facebook" ? (
-                <span className="h-4 w-4 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
-              ) : (
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.47h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.47h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/>
-                </svg>
-              )}
-            </Button>
+          
+          
           </div>
         </div>
 
+        {/* ── Sign up link ───────────────────────────────────────────────────── */}
         <p className="mt-8 text-center text-sm text-muted-foreground">
           {"Don't have an account? "}
           <Link href="/signup" className="text-primary transition-colors hover:text-primary/80">
             Sign Up
           </Link>
         </p>
+
       </div>
     </div>
   )

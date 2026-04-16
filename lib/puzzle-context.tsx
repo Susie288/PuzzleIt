@@ -2,12 +2,13 @@
 
 // ── Imports ────────────────────────────────────────────────────────────────
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react"
+import { supabase } from "@/lib/supabase"
 
 // ── Puzzle type ────────────────────────────────────────────────────────────
 export interface Puzzle {
   id: string
   title: string
-  image: string        // base64 data URL — persists across sessions
+  image: string
   createdAt: Date
   difficulty: "easy" | "medium" | "hard"
   pieces: number
@@ -15,186 +16,231 @@ export interface Puzzle {
   bestMoves?: number
   shareLink?: string
   shareCode?: string
+  isPublic: boolean // ← controls RLS visibility for shared puzzles
 }
 
 interface PuzzleContextType {
   puzzles: Puzzle[]
   currentPuzzle: Puzzle | null
-  addPuzzle: (puzzle: Omit<Puzzle, "id" | "createdAt">) => Puzzle
+  isLoading: boolean
+  addPuzzle: (puzzle: Omit<Puzzle, "id" | "createdAt">) => Promise<Puzzle>
   setCurrentPuzzle: (puzzle: Puzzle | null) => void
-  updatePuzzle: (id: string, updates: Partial<Puzzle>) => void
-  deletePuzzle: (id: string) => void
-  renamePuzzle: (id: string, newTitle: string) => void
-  generateShareCode: (puzzleId: string) => string
-  getPuzzleByShareCode: (code: string) => Puzzle | null
+  updatePuzzle: (id: string, updates: Partial<Puzzle>) => Promise<void>
+  deletePuzzle: (id: string) => Promise<void>
+  renamePuzzle: (id: string, newTitle: string) => Promise<void>
+  generateShareCode: (puzzleId: string) => Promise<string>
+  getPuzzleByShareCode: (code: string) => Promise<Puzzle | null>
 }
 
 const PuzzleContext = createContext<PuzzleContextType | undefined>(undefined)
 
-// ── localStorage key ───────────────────────────────────────────────────────
-// Single key for all puzzles. Centralised here so it's easy to change.
-const STORAGE_KEY = "puzzit_puzzles"
-
-// ── Sample puzzles ─────────────────────────────────────────────────────────
-// These are Unsplash https:// URLs so they render fine with both <img> and
-// next/image without needing localStorage. They are only used as the
-// initial fallback when no saved puzzles exist in localStorage yet.
-const samplePuzzles: Puzzle[] = [
-  {
-    id: "1",
-    title: "Family Picnic",
-    image: "https://images.unsplash.com/photo-1511895426328-dc8714191300?w=400&h=300&fit=crop",
-    createdAt: new Date("2024-01-15"),
-    difficulty: "medium",
-    pieces: 16,
-    bestTime: 245,
-    bestMoves: 42,
-  },
-  {
-    id: "2",
-    title: "Beach Sunset",
-    image: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=400&h=300&fit=crop",
-    createdAt: new Date("2024-01-10"),
-    difficulty: "easy",
-    pieces: 9,
-    bestTime: 180,
-    bestMoves: 28,
-  },
-  {
-    id: "3",
-    title: "Mountain Adventure",
-    image: "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=400&h=300&fit=crop",
-    createdAt: new Date("2024-01-05"),
-    difficulty: "hard",
-    pieces: 25,
-  },
-  {
-    id: "4",
-    title: "Summer BBQ 2023",
-    image: "https://images.unsplash.com/photo-1529262060677-80199d3f5599?w=400&h=300&fit=crop",
-    createdAt: new Date("2023-12-20"),
-    difficulty: "medium",
-    pieces: 16,
-    bestTime: 320,
-    bestMoves: 55,
-  },
-]
-
-// ── Helpers: serialize / deserialize ──────────────────────────────────────
-// `createdAt` is stored as an ISO string in JSON. We must convert it back
-// to a Date object when reading from localStorage, otherwise date methods
-// like .toLocaleDateString() will throw at runtime.
-
-function serializePuzzles(puzzles: Puzzle[]): string {
-  return JSON.stringify(puzzles)
-}
-
-function deserializePuzzles(raw: string): Puzzle[] {
-  const parsed = JSON.parse(raw)
-  return parsed.map((p: Puzzle & { createdAt: string }) => ({
-    ...p,
-    createdAt: new Date(p.createdAt), // ISO string → Date object
-  }))
-}
-
-// ── Initial state loader ───────────────────────────────────────────────────
-// Runs once on mount. Reads saved puzzles from localStorage; falls back to
-// samplePuzzles if nothing is stored yet (first visit).
-// Wrapped in try/catch — corrupted localStorage data won't crash the app.
-function loadFromStorage(): Puzzle[] {
-  if (typeof window === "undefined") return samplePuzzles // SSR guard
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return samplePuzzles
-    const saved = deserializePuzzles(raw)
-    // If storage exists but is empty, still show sample puzzles
-    return saved.length > 0 ? saved : samplePuzzles
-  } catch {
-    // JSON parse error or corrupted data — reset to samples
-    console.warn("PuzzleContext: failed to load from localStorage, resetting.")
-    return samplePuzzles
+// ── Row → Puzzle mapper ────────────────────────────────────────────────────
+// Converts Supabase snake_case row → camelCase Puzzle type.
+// is_public defaults to false if the column returns null (older rows).
+function rowToPuzzle(row: Record<string, unknown>): Puzzle {
+  return {
+    id:         row.id         as string,
+    title:      row.title      as string,
+    image:      row.image      as string,
+    createdAt:  new Date(row.created_at as string),
+    difficulty: row.difficulty as Puzzle["difficulty"],
+    pieces:     row.pieces     as number,
+    bestTime:   row.best_time  as number | undefined,
+    bestMoves:  row.best_moves as number | undefined,
+    shareLink:  row.share_link as string | undefined,
+    shareCode:  row.share_code as string | undefined,
+    isPublic:   (row.is_public as boolean) ?? false, // ← new field
   }
 }
 
 // ── Provider ───────────────────────────────────────────────────────────────
 export function PuzzleProvider({ children }: { children: ReactNode }) {
-
-  // ── FIX: localStorage-backed initial state ───────────────────────────────
-  // Before: useState(samplePuzzles) — in-memory only, wiped on every refresh.
-  // After:  lazy initialiser reads from localStorage on first render, so
-  //         user-created puzzles (stored as base64 images) survive refresh.
-  const [puzzles, setPuzzles] = useState<Puzzle[]>(loadFromStorage)
+  const [puzzles, setPuzzles]             = useState<Puzzle[]>([])
   const [currentPuzzle, setCurrentPuzzle] = useState<Puzzle | null>(null)
+  const [isLoading, setIsLoading]         = useState(true)
 
-  // ── FIX: sync puzzles → localStorage on every change ─────────────────────
-  // Before: no persistence — state lived only in React memory.
-  // After:  whenever `puzzles` updates (add / update / delete / rename),
-  //         the new array is serialised and written to localStorage.
-  //
-  // ⚠️  localStorage cap is ~5MB. Base64 images are ~33% larger than the
-  //     original file. Roughly 3–4 typical photos fit before hitting the
-  //     limit. A backend/cloud storage migration later is a one-line change.
   useEffect(() => {
-    if (typeof window === "undefined") return
-    try {
-      localStorage.setItem(STORAGE_KEY, serializePuzzles(puzzles))
-    } catch (e) {
-      // Quota exceeded — inform developer but don't crash the UI
-      console.warn("PuzzleContext: localStorage quota exceeded.", e)
+    async function fetchPuzzles() {
+      setIsLoading(true)
+      try {
+        const { data, error } = await supabase
+          .from("puzzles")
+          .select("*")
+          .order("created_at", { ascending: false })
+
+        if (error) {
+          console.error("PuzzleContext: fetch failed", error)
+          return
+        }
+        setPuzzles((data ?? []).map(rowToPuzzle))
+      } finally {
+        setIsLoading(false)
+      }
     }
-  }, [puzzles])
+
+    fetchPuzzles()
+
+    const channel = supabase
+      .channel("puzzles-changes")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "puzzles" },
+        (payload) => {
+          if (payload.eventType === "INSERT") {
+            setPuzzles((prev) => [
+              rowToPuzzle(payload.new as Record<string, unknown>),
+              ...prev,
+            ])
+          }
+          if (payload.eventType === "UPDATE") {
+            setPuzzles((prev) =>
+              prev.map((p) =>
+                p.id === (payload.new as Record<string, unknown>).id
+                  ? rowToPuzzle(payload.new as Record<string, unknown>)
+                  : p
+              )
+            )
+          }
+          if (payload.eventType === "DELETE") {
+            setPuzzles((prev) =>
+              prev.filter(
+                (p) => p.id !== (payload.old as Record<string, unknown>).id
+              )
+            )
+          }
+        }
+      )
+      .subscribe()
+
+    return () => { supabase.removeChannel(channel) }
+  }, [])
 
   // ── addPuzzle ─────────────────────────────────────────────────────────────
-  // Prepends the new puzzle to the list (newest first in the dashboard grid).
-  const addPuzzle = (puzzleData: Omit<Puzzle, "id" | "createdAt">) => {
-    const newPuzzle: Puzzle = {
-      ...puzzleData,
-      id: Date.now().toString(),
-      createdAt: new Date(),
+  // is_public defaults to false on creation.
+  // The user can make it public later from the share page.
+  const addPuzzle = async (
+    puzzleData: Omit<Puzzle, "id" | "createdAt">
+  ): Promise<Puzzle> => {
+    const { data: { user }, error: userError } = await supabase.auth.getUser()
+    if (userError || !user) {
+      console.error("PuzzleContext: no authenticated user", userError)
+      throw new Error("You must be logged in to create a puzzle")
     }
+
+    const { data, error } = await supabase
+      .from("puzzles")
+      .insert({
+        user_id:    user.id,
+        title:      puzzleData.title,
+        image:      puzzleData.image,
+        difficulty: puzzleData.difficulty,
+        pieces:     puzzleData.pieces,
+        is_public:  puzzleData.isPublic ?? false, // ← always insert with a value
+      })
+      .select()
+      .single()
+
+    if (error || !data) {
+      console.error("PuzzleContext: addPuzzle failed —", error?.message, error?.details, error?.hint)
+      throw new Error(error?.message || "Failed to create puzzle")
+    }
+
+    const newPuzzle = rowToPuzzle(data)
     setPuzzles((prev) => [newPuzzle, ...prev])
     return newPuzzle
   }
 
   // ── updatePuzzle ──────────────────────────────────────────────────────────
-  // Generic partial update — merges `updates` into the matching puzzle.
-  const updatePuzzle = (id: string, updates: Partial<Puzzle>) => {
-    setPuzzles((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)))
+  // KEY ADDITION: isPublic → is_public so the share page privacy toggle
+  // actually persists to Supabase and the RLS policy takes effect.
+  const updatePuzzle = async (
+    id: string,
+    updates: Partial<Puzzle>
+  ): Promise<void> => {
+    const dbUpdates: Record<string, unknown> = {}
+    if (updates.title      !== undefined) dbUpdates.title      = updates.title
+    if (updates.image      !== undefined) dbUpdates.image      = updates.image
+    if (updates.difficulty !== undefined) dbUpdates.difficulty = updates.difficulty
+    if (updates.pieces     !== undefined) dbUpdates.pieces     = updates.pieces
+    if (updates.bestTime   !== undefined) dbUpdates.best_time  = updates.bestTime
+    if (updates.bestMoves  !== undefined) dbUpdates.best_moves = updates.bestMoves
+    if (updates.shareLink  !== undefined) dbUpdates.share_link = updates.shareLink
+    if (updates.shareCode  !== undefined) dbUpdates.share_code = updates.shareCode
+    if (updates.isPublic   !== undefined) dbUpdates.is_public  = updates.isPublic
+    // ↑ this line was missing — without it, the privacy toggle never saved
+
+    // Optimistic update — UI responds instantly before Supabase confirms
+    setPuzzles((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, ...updates } : p))
+    )
+
+    const { error } = await supabase
+      .from("puzzles")
+      .update(dbUpdates)
+      .eq("id", id)
+
+    if (error) {
+      console.error("PuzzleContext: updatePuzzle failed", error)
+      const { data } = await supabase
+        .from("puzzles")
+        .select("*")
+        .order("created_at", { ascending: false })
+      setPuzzles((data ?? []).map(rowToPuzzle))
+    }
   }
 
   // ── deletePuzzle ──────────────────────────────────────────────────────────
-  // Removes the puzzle from state (and therefore from localStorage via the
-  // useEffect above), freeing up the base64 storage space it occupied.
-  const deletePuzzle = (id: string) => {
+  const deletePuzzle = async (id: string): Promise<void> => {
     setPuzzles((prev) => prev.filter((p) => p.id !== id))
+
+    const { error } = await supabase
+      .from("puzzles")
+      .delete()
+      .eq("id", id)
+
+    if (error) {
+      console.error("PuzzleContext: deletePuzzle failed", error)
+      const { data } = await supabase
+        .from("puzzles")
+        .select("*")
+        .order("created_at", { ascending: false })
+      setPuzzles((data ?? []).map(rowToPuzzle))
+    }
   }
 
   // ── renamePuzzle ──────────────────────────────────────────────────────────
-  // Dedicated shorthand for updating only the title field.
-  // Trims whitespace and ignores empty strings.
-  const renamePuzzle = (id: string, newTitle: string) => {
+  const renamePuzzle = async (id: string, newTitle: string): Promise<void> => {
     const trimmed = newTitle.trim()
     if (!trimmed) return
-    setPuzzles((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, title: trimmed } : p))
-    )
+    await updatePuzzle(id, { title: trimmed })
   }
 
   // ── generateShareCode ─────────────────────────────────────────────────────
-  // Creates a unique shareable code and saves it back onto the puzzle.
-  const generateShareCode = (puzzleId: string): string => {
+  const generateShareCode = async (puzzleId: string): Promise<string> => {
     const puzzle = puzzles.find((p) => p.id === puzzleId)
     if (!puzzle) return ""
+    if (puzzle.shareCode) return puzzle.shareCode
+
     const code = `${puzzleId}-${Date.now().toString(36)}`
-    updatePuzzle(puzzleId, { shareCode: code })
+    await updatePuzzle(puzzleId, { shareCode: code })
     return code
   }
 
   // ── getPuzzleByShareCode ───────────────────────────────────────────────────
-  // Looks up a puzzle by the ID prefix embedded in its share code.
-  const getPuzzleByShareCode = (code: string): Puzzle | null => {
-    const puzzleId = code.split("-")[0]
-    return puzzles.find((p) => p.id === puzzleId) || null
+  // Queries Supabase directly — works for any user on any device.
+  // The "Anyone can view public puzzles" RLS policy allows reads when is_public = true.
+  const getPuzzleByShareCode = async (code: string): Promise<Puzzle | null> => {
+    const { data, error } = await supabase
+      .from("puzzles")
+      .select("*")
+      .eq("share_code", code)
+      .single()
+
+    if (error || !data) {
+      console.error("PuzzleContext: getPuzzleByShareCode failed", error)
+      return null
+    }
+    return rowToPuzzle(data)
   }
 
   return (
@@ -202,6 +248,7 @@ export function PuzzleProvider({ children }: { children: ReactNode }) {
       value={{
         puzzles,
         currentPuzzle,
+        isLoading,
         addPuzzle,
         setCurrentPuzzle,
         updatePuzzle,

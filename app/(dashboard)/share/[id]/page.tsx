@@ -1,54 +1,81 @@
 "use client"
 
+// ── Shared Puzzle Page ─────────────────────────────────────────────────────
+// Route: app/(dashboard)/shared/[id]/page.tsx
+//
+// This page is what recipients see when they open a shared puzzle link.
+// THE KEY FIX: instead of searching React context (which is empty for the
+// recipient), we fetch the puzzle directly from Supabase by ID.
+// This works for ANY user on ANY device instantly.
+
 import { useState, useEffect, use } from "react"
 import { useRouter } from "next/navigation"
 import Image from "next/image"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { usePuzzles, type Puzzle } from "@/lib/puzzle-context"
-import { 
-  ArrowLeft, 
-  Link as LinkIcon, 
-  Copy, 
-  Check, 
-  Share2, 
-  Mail,
-  MessageCircle,
-  Lock,
-  Globe,
-  Clock,
-  Trophy,
-  Play
-} from "lucide-react"
+import { supabase } from "@/lib/supabase"
+import { type Puzzle } from "@/lib/puzzle-context"
+import { Play, ArrowLeft, Clock, Puzzle as PuzzleIcon } from "lucide-react"
 
-export default function SharePage({ params }: { params: Promise<{ id: string }> }) {
-  const resolvedParams = use(params)
-  const router = useRouter()
-  const { puzzles, updatePuzzle } = usePuzzles()
-  const [puzzle, setPuzzle] = useState<Puzzle | null>(null)
-  const [copied, setCopied] = useState(false)
-  const [shareLink, setShareLink] = useState("")
-  const [isPrivate, setIsPrivate] = useState(true)
+// ── Sunrise Coral tokens ───────────────────────────────────────────────────
+const coralGradient = "linear-gradient(135deg, #FF5252, #FF8A65)"
+const coralShadow   = "0 4px 15px rgba(255, 82, 82, 0.25)"
 
+// ── Row → Puzzle mapper ────────────────────────────────────────────────────
+function rowToPuzzle(row: Record<string, unknown>): Puzzle {
+  return {
+    id: row.id as string,
+    title: row.title as string,
+    image: row.image as string,
+    createdAt: new Date(row.created_at as string),
+    difficulty: row.difficulty as Puzzle["difficulty"],
+    pieces: row.pieces as number,
+    bestTime: row.best_time as number | undefined,
+    bestMoves: row.best_moves as number | undefined,
+    shareLink: row.share_link as string | undefined,
+    shareCode: row.share_code as string | undefined,
+    isPublic: false
+  }
+}
+
+export default function SharedPuzzlePage({
+  params,
+}: {
+  params: Promise<{ id: string }>
+}) {
+  const resolvedParams          = use(params)
+  const router                  = useRouter()
+  const [puzzle, setPuzzle]     = useState<Puzzle | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [notFound, setNotFound] = useState(false)
+
+  // ── Fetch puzzle directly from Supabase ───────────────────────────────────
+  // Uses the puzzle ID from the URL to query the DB directly.
+  // The "Anyone can view shared puzzles" RLS policy allows this read
+  // without the recipient needing to be logged in.
   useEffect(() => {
-    const foundPuzzle = puzzles.find((p) => p.id === resolvedParams.id)
-    if (foundPuzzle) {
-      setPuzzle(foundPuzzle)
-      // Generate share link using current origin
-      const baseUrl = typeof window !== 'undefined' ? window.location.origin : ''
-      const link = `${baseUrl}/shared/${foundPuzzle.id}`
-      setShareLink(link)
-      if (!foundPuzzle.shareLink) {
-        updatePuzzle(foundPuzzle.id, { shareLink: link })
+    async function fetchPuzzle() {
+      setIsLoading(true)
+      try {
+        const { data, error } = await supabase
+          .from("puzzles")
+          .select("*")
+          .eq("id", resolvedParams.id)
+          .single()
+
+        if (error || !data) {
+          console.error("SharedPage: puzzle not found", error)
+          setNotFound(true)
+          return
+        }
+        setPuzzle(rowToPuzzle(data))
+      } finally {
+        setIsLoading(false)
       }
     }
-  }, [resolvedParams.id, puzzles, updatePuzzle])
 
-  const handleCopyLink = async () => {
-    await navigator.clipboard.writeText(shareLink)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
+    fetchPuzzle()
+  }, [resolvedParams.id])
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -56,21 +83,60 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
     return `${mins}:${secs.toString().padStart(2, "0")}`
   }
 
-  if (!puzzle) {
+  // ── Loading skeleton ───────────────────────────────────────────────────────
+  // Shown while the Supabase fetch is in progress.
+  // A skeleton is better than a blank page — the user sees structure immediately.
+  if (isLoading) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+      <div className="mx-auto max-w-2xl space-y-4 animate-pulse">
+        <div className="h-8 w-24 rounded-lg bg-accent" />
+        <div className="overflow-hidden rounded-3xl border border-border bg-card">
+          {/* Hero image skeleton */}
+          <div className="aspect-[16/9] bg-accent" />
+          <div className="space-y-4 p-6">
+            <div className="h-6 w-48 rounded bg-accent" />
+            <div className="h-4 w-32 rounded bg-accent" />
+            <div className="h-12 rounded-xl bg-accent" />
+          </div>
+        </div>
       </div>
     )
   }
 
+  // ── Not found state ────────────────────────────────────────────────────────
+  if (notFound || !puzzle) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-accent">
+          <PuzzleIcon className="h-8 w-8 text-muted-foreground" />
+        </div>
+        <h1 className="font-serif text-2xl font-semibold text-foreground">
+          Puzzle not found
+        </h1>
+        <p className="text-muted-foreground">
+          This link may have expired or the puzzle was deleted.
+        </p>
+        <Link href="/dashboard">
+          <Button
+            className="rounded-full text-white"
+            style={{ background: coralGradient, boxShadow: coralShadow }}
+          >
+            Go to Dashboard
+          </Button>
+        </Link>
+      </div>
+    )
+  }
+
+  // ── Puzzle found — render the shared view ─────────────────────────────────
   return (
     <div className="mx-auto max-w-2xl">
-      {/* Header */}
+
+      {/* Back button */}
       <div className="mb-8 flex items-center gap-4">
         <Button
           variant="ghost"
-          onClick={() => router.push("/dashboard")}
+          onClick={() => router.back()}
           className="gap-2"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -78,30 +144,34 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
         </Button>
       </div>
 
-      {/* Puzzle Preview Card */}
       <div className="overflow-hidden rounded-3xl border border-border bg-card shadow-lg">
-        {/* Image */}
+
+        {/* ── Hero image ───────────────────────────────────────────────────── */}
         <div className="relative aspect-[16/9]">
           <Image
             src={puzzle.image}
             alt={puzzle.title}
             fill
             className="object-cover"
+            priority // load immediately — this is the main content
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
           <div className="absolute bottom-4 left-4 right-4">
             <h1 className="text-2xl font-semibold text-white">{puzzle.title}</h1>
-            <div className="mt-2 flex items-center gap-4 text-white/80">
+            <div className="mt-2 flex items-center gap-4 text-white/80 text-sm">
               <span className="capitalize">{puzzle.difficulty}</span>
+              <span>·</span>
               <span>{puzzle.pieces} pieces</span>
             </div>
           </div>
         </div>
 
-        {/* Stats */}
+        {/* ── Stats (if the creator has played it) ──────────────────────────── */}
         {(puzzle.bestTime || puzzle.bestMoves) && (
           <div className="border-b border-border bg-accent/30 p-6">
-            <h2 className="text-sm font-medium text-muted-foreground">Your Best Performance</h2>
+            <p className="text-sm font-medium text-muted-foreground">
+              Creator's best performance
+            </p>
             <div className="mt-4 flex items-center justify-center gap-8">
               {puzzle.bestTime && (
                 <div className="text-center">
@@ -117,7 +187,7 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
               {puzzle.bestMoves && (
                 <div className="text-center">
                   <div className="flex items-center justify-center gap-2">
-                    <Trophy className="h-5 w-5 text-primary" />
+                    <PuzzleIcon className="h-5 w-5 text-primary" />
                     <span className="text-2xl font-bold text-foreground">
                       {puzzle.bestMoves}
                     </span>
@@ -129,141 +199,26 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
           </div>
         )}
 
-        {/* Share Options */}
-        <div className="p-6 space-y-6">
-          <div>
-            <h2 className="text-lg font-semibold text-foreground">Share This Puzzle</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Let friends and family enjoy this memory puzzle
-            </p>
-          </div>
-
-          {/* Privacy Toggle */}
-          <div className="flex items-center justify-between rounded-2xl border border-border bg-accent/30 p-4">
-            <div className="flex items-center gap-3">
-              {isPrivate ? (
-                <Lock className="h-5 w-5 text-primary" />
-              ) : (
-                <Globe className="h-5 w-5 text-primary" />
-              )}
-              <div>
-                <div className="font-medium text-foreground">
-                  {isPrivate ? "Private Link" : "Public Link"}
-                </div>
-                <div className="text-sm text-muted-foreground">
-                  {isPrivate
-                    ? "Only people with the link can access"
-                    : "Anyone can find and play this puzzle"}
-                </div>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsPrivate(!isPrivate)}
-              className="rounded-full"
-            >
-              {isPrivate ? "Make Public" : "Make Private"}
-            </Button>
-          </div>
-
-          {/* Share Link */}
-          <div className="space-y-3">
-            <label className="text-sm font-medium text-foreground">Share Link</label>
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <LinkIcon className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={shareLink}
-                  readOnly
-                  className="rounded-xl border-border bg-input pl-11 pr-4"
-                />
-              </div>
-              <Button
-                onClick={handleCopyLink}
-                className="rounded-xl bg-gradient-to-r from-[] to-[oklch(0.65_0.2_10)] px-4 text-white"
-              >
-                {copied ? (
-                  <>
-                    <Check className="mr-2 h-4 w-4" />
-                    Copied!
-                  </>
-                ) : (
-                  <>
-                    <Copy className="mr-2 h-4 w-4" />
-                    Copy
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-
-          {/* Quick Share */}
-          <div className="space-y-3">
-            <label className="text-sm font-medium text-foreground">Quick Share</label>
-            <div className="grid grid-cols-3 gap-3">
-              <Button
-                variant="outline"
-                className="flex-col gap-2 rounded-xl border-border py-6"
-                onClick={() => {
-                  window.open(
-                    `mailto:?subject=Check out this puzzle: ${puzzle.title}&body=I created a puzzle for you! Play it here: ${shareLink}`,
-                    "_blank"
-                  )
-                }}
-              >
-                <Mail className="h-5 w-5 text-primary" />
-                <span className="text-sm">Email</span>
-              </Button>
-              <Button
-                variant="outline"
-                className="flex-col gap-2 rounded-xl border-border py-6"
-                onClick={() => {
-                  window.open(
-                    `https://wa.me/?text=Check out this puzzle I made: ${puzzle.title} ${shareLink}`,
-                    "_blank"
-                  )
-                }}
-              >
-                <MessageCircle className="h-5 w-5 text-green-500" />
-                <span className="text-sm">WhatsApp</span>
-              </Button>
-              <Button
-                variant="outline"
-                className="flex-col gap-2 rounded-xl border-border py-6"
-                onClick={() => {
-                  if (navigator.share) {
-                    navigator.share({
-                      title: puzzle.title,
-                      text: "Check out this puzzle I made!",
-                      url: shareLink,
-                    })
-                  }
-                }}
-              >
-                <Share2 className="h-5 w-5 text-blue-500" />
-                <span className="text-sm">More</span>
-              </Button>
-            </div>
-          </div>
-
-          {/* Actions */}
-          <div className="flex gap-3 pt-4">
-            <Button
-              variant="outline"
-              onClick={() => router.push(`/play/${puzzle.id}`)}
-              className="flex-1 rounded-xl border-border py-6"
-            >
-              <Play className="mr-2 h-4 w-4" />
-              Play Again
-            </Button>
-            <Button
-              onClick={() => router.push("/create")}
-              className="flex-1 rounded-xl bg-gradient-to-r from-[oklch(0.75_0.15_350)] to-[oklch(0.65_0.2_10)] py-6 text-white"
-            >
-              Create New Puzzle
-            </Button>
-          </div>
+        {/* ── CTA ───────────────────────────────────────────────────────────── */}
+        <div className="p-6 space-y-4">
+          <p className="text-center text-muted-foreground">
+            Can you solve it faster? Give it a try!
+          </p>
+          <Button
+            onClick={() => router.push(`/play/${puzzle.id}`)}
+            className="w-full rounded-xl py-6 text-white border-0"
+            style={{ background: coralGradient, boxShadow: coralShadow }}
+          >
+            <Play className="mr-2 h-5 w-5" fill="currentColor" />
+            Play This Puzzle
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => router.push("/create")}
+            className="w-full rounded-xl py-6 border-border"
+          >
+            Create Your Own Puzzle
+          </Button>
         </div>
       </div>
     </div>

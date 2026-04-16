@@ -6,12 +6,12 @@ import Image from "next/image"
 import { Button } from "@/components/ui/button"
 import { usePuzzles, type Puzzle } from "@/lib/puzzle-context"
 import { DraggablePuzzle } from "@/components/draggable-puzzle"
-import { ShareModal } from "@/components/share-modal"
-import { 
-  Clock, 
-  RotateCcw, 
-  Lightbulb, 
-  Pause, 
+import { ShareModal } from "@/components/share-modal"          // ← ADD
+import {
+  Clock,
+  RotateCcw,
+  Lightbulb,
+  Pause,
   Play,
   ArrowLeft,
   Eye,
@@ -37,27 +37,23 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
   const [isComplete, setIsComplete] = useState(false)
   const [showHint, setShowHint] = useState(false)
   const [showPreview, setShowPreview] = useState(false)
-  const [showShareModal, setShowShareModal] = useState(false)
 
-  // Fisher-Yates shuffle with solvability check
+  // ── ADD: share modal state ─────────────────────────────────────────────
+  const [shareOpen, setShareOpen] = useState(false)
+
+  // ── Shuffle ──────────────────────────────────────────────────────────────
   const shufflePieces = useCallback((pieceCount: number, seed?: string): PuzzlePiece[] => {
     const initialPieces: PuzzlePiece[] = Array.from({ length: pieceCount }, (_, i) => ({
       id: i,
       correctPosition: i,
       currentPosition: i,
     }))
-    
-    // Use seed for reproducible shuffle if provided
     const seededRandom = seed ? createSeededRandom(seed) : Math.random
-    
-    // Shuffle positions
     const positions = initialPieces.map((_, i) => i)
     for (let i = positions.length - 1; i > 0; i--) {
       const j = Math.floor(seededRandom() * (i + 1))
       ;[positions[i], positions[j]] = [positions[j], positions[i]]
     }
-    
-    // Assign shuffled positions
     return initialPieces.map((piece, i) => ({
       ...piece,
       currentPosition: positions[i],
@@ -77,50 +73,36 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
     const foundPuzzle = puzzles.find((p) => p.id === resolvedParams.id)
     if (foundPuzzle) {
       setPuzzle(foundPuzzle)
-      // Use puzzle ID as seed for consistent shuffle
       initializePuzzle(foundPuzzle.pieces, foundPuzzle.id)
     }
   }, [resolvedParams.id, puzzles, initializePuzzle])
 
-  // Timer
   useEffect(() => {
     if (isComplete || isPaused || pieces.length === 0) return
-    const timer = setInterval(() => {
-      setTime((t) => t + 1)
-    }, 1000)
+    const timer = setInterval(() => setTime((t) => t + 1), 1000)
     return () => clearInterval(timer)
   }, [isComplete, isPaused, pieces.length])
 
-  // Check for completion and redirect to results page
   useEffect(() => {
     if (pieces.length > 0 && moves > 0 && pieces.every((p) => p.currentPosition === p.correctPosition)) {
       setIsComplete(true)
       if (puzzle) {
-        const newBestTime = puzzle.bestTime ? Math.min(puzzle.bestTime, time) : time
+        const newBestTime  = puzzle.bestTime  ? Math.min(puzzle.bestTime,  time)  : time
         const newBestMoves = puzzle.bestMoves ? Math.min(puzzle.bestMoves, moves) : moves
-        updatePuzzle(puzzle.id, {
-          bestTime: newBestTime,
-          bestMoves: newBestMoves,
-        })
-        
-        // Redirect to results page with stats
-        const params = new URLSearchParams({
-          time: time.toString(),
-          moves: moves.toString(),
+        updatePuzzle(puzzle.id, { bestTime: newBestTime, bestMoves: newBestMoves })
+
+        const searchParams = new URLSearchParams({
+          time:     time.toString(),
+          moves:    moves.toString(),
           puzzleId: puzzle.id,
         })
-        router.push(`/results?${params.toString()}`)
+        router.push(`/results?${searchParams.toString()}`)
       }
     }
   }, [pieces, puzzle, time, moves, updatePuzzle, router])
 
-  const handlePiecesChange = useCallback((newPieces: PuzzlePiece[]) => {
-    setPieces(newPieces)
-  }, [])
-
-  const handleMove = useCallback(() => {
-    setMoves((m) => m + 1)
-  }, [])
+  const handlePiecesChange = useCallback((newPieces: PuzzlePiece[]) => setPieces(newPieces), [])
+  const handleMove         = useCallback(() => setMoves((m) => m + 1), [])
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -128,20 +110,7 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
     return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`
   }
 
-  const getGridSize = () => {
-    if (!puzzle) return 3
-    return Math.sqrt(puzzle.pieces)
-  }
-
-  const handleSharePuzzle = () => {
-    setShowShareModal(true)
-  }
-
-  const handleGoToSharePage = () => {
-    if (puzzle) {
-      router.push(`/share/${puzzle.id}`)
-    }
-  }
+  const getGridSize = () => puzzle ? Math.sqrt(puzzle.pieces) : 3
 
   if (!puzzle) {
     return (
@@ -155,13 +124,10 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
 
   return (
     <div className="mx-auto max-w-4xl pb-8">
-      {/* Header */}
+
+      {/* ── Header ────────────────────────────────────────────────────────── */}
       <div className="mb-6 flex items-center justify-between">
-        <Button
-          variant="ghost"
-          onClick={() => router.push("/dashboard")}
-          className="gap-2"
-        >
+        <Button variant="ghost" onClick={() => router.push("/dashboard")} className="gap-2">
           <ArrowLeft className="h-4 w-4" />
           <span className="hidden sm:inline">Back</span>
         </Button>
@@ -180,9 +146,11 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
             {showPreview ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             <span className="hidden sm:inline">Preview</span>
           </Button>
+
+          {/* CHANGED: was router.push(`/share/${puzzle.id}`) — now opens modal */}
           <Button
             variant="ghost"
-            onClick={handleSharePuzzle}
+            onClick={() => setShareOpen(true)}
             className="gap-2"
             size="sm"
           >
@@ -192,7 +160,7 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
-      {/* Stats Bar */}
+      {/* ── Stats bar ─────────────────────────────────────────────────────── */}
       <div className="mb-6 flex items-center justify-center gap-4 sm:gap-6 rounded-2xl bg-card p-3 sm:p-4 shadow-sm">
         <div className="flex items-center gap-2">
           <Clock className="h-4 w-4 sm:h-5 sm:w-5 text-primary" />
@@ -205,17 +173,10 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
         </div>
         <div className="h-6 w-px bg-border" />
         <div className="flex items-center gap-1 sm:gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setIsPaused(!isPaused)}
-            className="h-8 w-8 p-0"
-          >
-            {isPaused ? (
-              <Play className="h-4 w-4" fill="currentColor" />
-            ) : (
-              <Pause className="h-4 w-4" />
-            )}
+          <Button variant="ghost" size="sm" onClick={() => setIsPaused(!isPaused)} className="h-8 w-8 p-0">
+            {isPaused
+              ? <Play  className="h-4 w-4" fill="currentColor" />
+              : <Pause className="h-4 w-4" />}
           </Button>
           <Button
             variant="ghost"
@@ -236,9 +197,8 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
-      {/* Game Area */}
+      {/* ── Game area ─────────────────────────────────────────────────────── */}
       <div className="relative px-4">
-        {/* Paused Overlay */}
         {isPaused && !isComplete && (
           <div className="absolute inset-0 z-20 flex items-center justify-center rounded-3xl bg-background/80 backdrop-blur-sm">
             <div className="text-center">
@@ -255,16 +215,10 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
           </div>
         )}
 
-        {/* Show complete image when preview is ON, show puzzle when OFF */}
         {showPreview ? (
           <div className="mx-auto aspect-square max-w-lg overflow-hidden rounded-3xl shadow-xl">
             <div className="relative h-full w-full">
-              <Image
-                src={puzzle.image}
-                alt="Complete puzzle preview"
-                fill
-                className="object-cover"
-              />
+              <Image src={puzzle.image} alt="Complete puzzle preview" fill className="object-cover" />
             </div>
           </div>
         ) : (
@@ -280,7 +234,7 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
         )}
       </div>
 
-      {/* Thumbnail Strip */}
+      {/* ── Thumbnail strip ───────────────────────────────────────────────── */}
       <div className="mt-6 flex items-center justify-center gap-2 overflow-x-auto py-2 px-4">
         {puzzles.slice(0, 5).map((p) => (
           <button
@@ -292,32 +246,22 @@ export default function PlayPuzzlePage({ params }: { params: Promise<{ id: strin
                 : "opacity-60 hover:opacity-100"
             }`}
           >
-            <Image
-              src={p.image}
-              alt={p.title}
-              fill
-              className="object-cover"
-            />
+            <Image src={p.image} alt={p.title} fill className="object-cover" />
           </button>
         ))}
       </div>
 
-      {/* Share Modal */}
-      {puzzle && (
-        <ShareModal
-          isOpen={showShareModal}
-          onClose={() => setShowShareModal(false)}
-          puzzleId={puzzle.id}
-          puzzleTitle={puzzle.title}
-        />
-      )}
-
-      
+      {/* ── Share Modal ────────────────────────────────────────────────────── */}
+      <ShareModal
+        isOpen={shareOpen}
+        onClose={() => setShareOpen(false)}
+        puzzleId={puzzle.id}
+        puzzleTitle={puzzle.title}
+      />
     </div>
   )
 }
 
-// Seeded random number generator for reproducible shuffles
 function createSeededRandom(seed: string): () => number {
   let hash = 0
   for (let i = 0; i < seed.length; i++) {
@@ -325,7 +269,6 @@ function createSeededRandom(seed: string): () => number {
     hash = ((hash << 5) - hash) + char
     hash = hash & hash
   }
-  
   return function() {
     hash = Math.imul(hash ^ (hash >>> 16), 2246822507)
     hash = Math.imul(hash ^ (hash >>> 13), 3266489909)

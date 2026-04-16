@@ -1,17 +1,13 @@
 "use client"
 
-// ── Imports ────────────────────────────────────────────────────────────────
 import { useEffect, useState, Suspense } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
 import Image from "next/image"
-import Link from "next/link"
 import { Button } from "@/components/ui/button"
+import { ShareModal } from "@/components/share-modal"      // ← ADD THIS IMPORT
 import { usePuzzles, type Puzzle } from "@/lib/puzzle-context"
 import { Share2, RotateCcw, Home, Trophy, Clock, MousePointer2 } from "lucide-react"
 
-// ── Sunrise Coral palette constants ───────────────────────────────────────
-// Defined once so every gradient and shadow stays in sync.
-// Replaces all oklch(0.75_0.15_350) / oklch(0.65_0.2_10) pink values.
 const coralGradient = "linear-gradient(to bottom right, #FF5252, #FF8A65)"
 const coralShadow   = "0 4px 20px rgba(255, 82, 82, 0.30)"
 
@@ -21,24 +17,24 @@ function ResultsContent() {
   const { puzzles } = usePuzzles()
   const [puzzle, setPuzzle] = useState<Puzzle | null>(null)
 
+  // ── ADD: share modal state ─────────────────────────────────────────────
+  const [shareOpen, setShareOpen] = useState(false)
+
   const time     = parseInt(searchParams.get("time")     || "0")
   const moves    = parseInt(searchParams.get("moves")    || "0")
   const puzzleId =          searchParams.get("puzzleId") || ""
 
-  // Find the completed puzzle from context by ID
   useEffect(() => {
     const foundPuzzle = puzzles.find((p) => p.id === puzzleId)
     if (foundPuzzle) setPuzzle(foundPuzzle)
   }, [puzzleId, puzzles])
 
-  // Format seconds → "mm:ss"
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
     const secs = seconds % 60
     return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`
   }
 
-  // Star rating: 3 stars for optimal, 2 for decent, 1 for over budget
   const getStarRating = () => {
     if (!puzzle) return 1
     const optimalMoves = puzzle.pieces * 2
@@ -47,21 +43,19 @@ function ResultsContent() {
     return 1
   }
 
-  // Score formula: base - time penalty - move penalty + difficulty bonus + star bonus
   const calculateScore = () => {
     if (!puzzle) return 0
-    const baseScore        = 1000
-    const timePenalty      = time  * 2
-    const movePenalty      = moves * 5
-    const difficultyBonus  = puzzle.difficulty === "hard"   ? 500
-                           : puzzle.difficulty === "medium" ? 250 : 0
+    const baseScore       = 1000
+    const timePenalty     = time  * 2
+    const movePenalty     = moves * 5
+    const difficultyBonus = puzzle.difficulty === "hard"   ? 500
+                          : puzzle.difficulty === "medium" ? 250 : 0
     return Math.max(0, baseScore - timePenalty - movePenalty + difficultyBonus + getStarRating() * 100)
   }
 
   const stars      = getStarRating()
   const totalScore = calculateScore()
 
-  // ── Loading state ─────────────────────────────────────────────────────────
   if (!puzzle) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
@@ -76,10 +70,7 @@ function ResultsContent() {
   return (
     <div className="flex min-h-[80vh] flex-col items-center justify-center px-4 py-8">
 
-      {/* ── Ambient background blobs ────────────────────────────────────────
-          FIX ×1: right blob used oklch(0.65_0.2_10) pink → #FF8A65 coral.
-          Pulsing blobs add a soft celebration glow behind the results card.
-      ──────────────────────────────────────────────────────────────────────── */}
+      {/* Ambient background blobs */}
       <div className="fixed inset-0 -z-10 overflow-hidden pointer-events-none">
         <div className="absolute top-1/4 left-1/4 h-64 w-64 rounded-full bg-primary/10 blur-3xl animate-pulse" />
         <div
@@ -89,14 +80,9 @@ function ResultsContent() {
       </div>
 
       <div className="w-full max-w-md">
-
-        {/* ── Results card ──────────────────────────────────────────────────── */}
         <div className="rounded-3xl bg-card p-8 shadow-2xl text-center">
 
-          {/* ── Trophy icon ──────────────────────────────────────────────────
-              FIX ×1: gradient circle — oklch(...) pink → Sunrise Coral.
-              shadow-primary/30 resolves to coral automatically via globals.css.
-          ──────────────────────────────────────────────────────────────────── */}
+          {/* Trophy icon */}
           <div
             className="mx-auto flex h-24 w-24 items-center justify-center rounded-full shadow-lg shadow-primary/30"
             style={{ background: coralGradient, boxShadow: coralShadow }}
@@ -111,16 +97,13 @@ function ResultsContent() {
             {"You've successfully completed the puzzle"}
           </p>
 
-          {/* Thumbnail of the completed puzzle */}
+          {/* Puzzle thumbnail */}
           <div className="mt-6 relative mx-auto w-32 h-32 overflow-hidden rounded-2xl shadow-lg">
             <Image src={puzzle.image} alt={puzzle.title} fill className="object-cover" />
           </div>
           <p className="mt-2 text-sm font-medium text-foreground">{puzzle.title}</p>
 
-          {/* ── Star rating ───────────────────────────────────────────────────
-              Yellow filled stars for earned rating, muted for unearned.
-              animationDelay staggers each star's entrance for a pop effect.
-          ──────────────────────────────────────────────────────────────────── */}
+          {/* Star rating */}
           <div className="mt-6 flex justify-center gap-2">
             {[1, 2, 3].map((star) => (
               <svg
@@ -138,9 +121,7 @@ function ResultsContent() {
             ))}
           </div>
 
-          {/* ── Stats grid: Time / Moves / Score ─────────────────────────────
-              bg-accent/50 and text-primary resolve to coral via globals.css.
-          ──────────────────────────────────────────────────────────────────── */}
+          {/* Stats grid */}
           <div className="mt-8 grid grid-cols-3 gap-4">
             <div className="rounded-2xl bg-accent/50 p-4">
               <Clock className="mx-auto h-5 w-5 text-primary" />
@@ -159,7 +140,7 @@ function ResultsContent() {
             </div>
           </div>
 
-          {/* Personal best badge — only shown when this run beats the record */}
+          {/* Personal best badge */}
           {puzzle.bestTime && time <= puzzle.bestTime && (
             <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-green-100 px-4 py-2 text-sm font-medium text-green-700">
               <span className="flex h-2 w-2 rounded-full bg-green-500" />
@@ -167,24 +148,19 @@ function ResultsContent() {
             </div>
           )}
 
-          {/* ── Action buttons ────────────────────────────────────────────────
-              FIX ×1: "Share Puzzle" button — oklch(...) pink → Sunrise Coral.
-              "Play Again" and "Back to Dashboard" use neutral variants — unchanged.
-          ──────────────────────────────────────────────────────────────────── */}
+          {/* Action buttons */}
           <div className="mt-8 flex flex-col gap-3">
 
-            {/* Share Puzzle — Sunrise Coral gradient */}
-            <Link href={`/share/${puzzle.id}`} className="w-full">
-              <Button
-                className="w-full rounded-xl py-6 text-white border-0"
-                style={{ background: coralGradient, boxShadow: coralShadow }}
-              >
-                <Share2 className="mr-2 h-4 w-4" />
-                Share Puzzle
-              </Button>
-            </Link>
+            {/* CHANGED: was <Link href={`/share/${puzzle.id}`}> — now opens modal */}
+            <Button
+              onClick={() => setShareOpen(true)}
+              className="w-full rounded-xl py-6 text-white border-0"
+              style={{ background: coralGradient, boxShadow: coralShadow }}
+            >
+              <Share2 className="mr-2 h-4 w-4" />
+              Share Puzzle
+            </Button>
 
-            {/* Play Again — neutral outline */}
             <Button
               variant="outline"
               onClick={() => router.push(`/play/${puzzle.id}`)}
@@ -194,7 +170,6 @@ function ResultsContent() {
               Play Again
             </Button>
 
-            {/* Back to Dashboard — ghost, lowest visual weight */}
             <Button
               variant="ghost"
               onClick={() => router.push("/dashboard")}
@@ -206,10 +181,7 @@ function ResultsContent() {
           </div>
         </div>
 
-        {/* ── Personal best summary ─────────────────────────────────────────
-            Shows all-time best time and moves below the main card.
-            Only rendered if at least one best stat exists.
-        ──────────────────────────────────────────────────────────────────── */}
+        {/* Personal best summary */}
         {(puzzle.bestTime || puzzle.bestMoves) && (
           <div className="mt-6 rounded-2xl bg-card/50 p-4 text-center">
             <p className="text-sm text-muted-foreground">Your Best Performance</p>
@@ -228,13 +200,18 @@ function ResultsContent() {
           </div>
         )}
       </div>
+
+      {/* Share Modal — placed at root level so it overlays everything */}
+      <ShareModal
+        isOpen={shareOpen}
+        onClose={() => setShareOpen(false)}
+        puzzleId={puzzle.id}
+        puzzleTitle={puzzle.title}
+      />
     </div>
   )
 }
 
-// ── Page wrapper ───────────────────────────────────────────────────────────
-// Suspense boundary required because ResultsContent uses useSearchParams(),
-// which needs client-side hydration before it can read URL query params.
 export default function ResultsPage() {
   return (
     <Suspense fallback={

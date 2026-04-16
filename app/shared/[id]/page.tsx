@@ -1,175 +1,204 @@
 "use client"
 
-// ── Imports ────────────────────────────────────────────────────────────────
-import { useState, useEffect, use, useCallback } from "react"
+// Route: app/(dashboard)/shared/[id]/page.tsx
+
+import { useState, useEffect, use } from "react"
 import { useRouter } from "next/navigation"
 import Image from "next/image"
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { usePuzzles, type Puzzle } from "@/lib/puzzle-context"
-import {
-  ArrowLeft,
-  Link as LinkIcon,
-  Copy,
-  Check,
-  Share2,
-  Mail,
-  MessageCircle,
-  Lock,
-  Globe,
-  Clock,
-  Trophy,
-  Play,
-  Download,
-  ImageIcon,
-  Loader2,
-  X,
-} from "lucide-react"
+import { supabase } from "@/lib/supabase"
+import { type Puzzle } from "@/lib/puzzle-context"
+import { Play, ArrowLeft, Clock, Puzzle as PuzzleIcon, Lock } from "lucide-react"
 
-// ── Sunrise Coral palette constants ───────────────────────────────────────
-const coralGradient = "linear-gradient(to right, #FF5252, #FF8A65)"
+const coralGradient = "linear-gradient(135deg, #FF5252, #FF8A65)"
 const coralShadow   = "0 4px 15px rgba(255, 82, 82, 0.25)"
 
-// ── Download state type ────────────────────────────────────────────────────
-// "idle"        — default, no action taken
-// "picking"     — format picker popover is open (JPG / PNG choice)
-// "downloading" — fetch + canvas export running
-// "done"        — download triggered, show brief checkmark
-type DownloadState = "idle" | "picking" | "downloading" | "done"
-
-// ── downloadImage ──────────────────────────────────────────────────────────
-// Fetches the image, draws it to an off-screen canvas, then exports it as a
-// Blob and triggers a browser file-save dialog.
-//
-// Why canvas? Native <a download> only works for same-origin URLs.
-// CDN/Unsplash images are cross-origin so we redraw them to a canvas first.
-//
-// @param imageUrl  — source URL of the puzzle image
-// @param filename  — desired filename without extension
-// @param format    — "image/jpeg" or "image/png"
-async function downloadImage(
-  imageUrl: string,
-  filename: string,
-  format: "image/jpeg" | "image/png"
-): Promise<void> {
-  // 1. Fetch image as Blob to bypass CORS restrictions
-  const response  = await fetch(imageUrl)
-  const blob      = await response.blob()
-  const objectUrl = URL.createObjectURL(blob)
-
-  // 2. Draw the Blob onto an off-screen canvas
-  const img = document.createElement("img")
-  await new Promise<void>((resolve, reject) => {
-    img.onload  = () => resolve()
-    img.onerror = () => reject(new Error("Image load failed"))
-    img.src = objectUrl
-  })
-
-  const canvas  = document.createElement("canvas")
-  canvas.width  = img.naturalWidth  || img.width
-  canvas.height = img.naturalHeight || img.height
-
-  const ctx = canvas.getContext("2d")
-  if (!ctx) throw new Error("Canvas context unavailable")
-  ctx.drawImage(img, 0, 0)
-
-  // 3. Export canvas as Blob in the chosen format
-  //    JPEG quality = 0.95 — good balance of file size vs fidelity
-  const exportedBlob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error("Canvas toBlob failed"))),
-      format,
-      format === "image/jpeg" ? 0.95 : undefined
-    )
-  })
-
-  // 4. Trigger browser download via a temporary <a> element
-  const ext         = format === "image/jpeg" ? "jpg" : "png"
-  const downloadUrl = URL.createObjectURL(exportedBlob)
-  const anchor      = document.createElement("a")
-  anchor.href       = downloadUrl
-  anchor.download   = `${filename}.${ext}`
-  document.body.appendChild(anchor)
-  anchor.click()
-  document.body.removeChild(anchor)
-
-  // 5. Free memory — revoke both object URLs
-  URL.revokeObjectURL(objectUrl)
-  URL.revokeObjectURL(downloadUrl)
+function rowToPuzzle(row: Record<string, unknown>): Puzzle {
+  return {
+    id:         String(row.id         ?? ""),
+    title:      String(row.title      ?? "Untitled"),
+    image:      String(row.image      ?? ""),
+    createdAt:  new Date(row.created_at as string),
+    difficulty: (row.difficulty as Puzzle["difficulty"]) ?? "easy",
+    pieces:     Number(row.pieces     ?? 9),
+    bestTime:   row.best_time  != null ? Number(row.best_time)  : undefined,
+    bestMoves:  row.best_moves != null ? Number(row.best_moves) : undefined,
+    shareLink:  row.share_link  != null ? String(row.share_link)  : undefined,
+    shareCode:  row.share_code  != null ? String(row.share_code)  : undefined,
+    isPublic:   Boolean(row.is_public ?? false),
+  }
 }
 
-export default function SharePage({ params }: { params: Promise<{ id: string }> }) {
-  const resolvedParams              = use(params)
-  const router                      = useRouter()
-  const { puzzles, updatePuzzle }   = usePuzzles()
-  const [puzzle, setPuzzle]         = useState<Puzzle | null>(null)
-  const [copied, setCopied]         = useState(false)
-  const [shareLink, setShareLink]   = useState("")
-  const [isPrivate, setIsPrivate]   = useState(true)
+// ── PuzzlePieceGrid ────────────────────────────────────────────────────────
+// Slices the image into a grid of pieces. Each piece is slightly rotated,
+// offset, and blurred — giving a scrambled-puzzle tease of the real image.
+function PuzzlePieceGrid({
+  image,
+  pieces,
+  title,
+}: {
+  image: string
+  pieces: number
+  title: string
+}) {
+  const gridSize = Math.round(Math.sqrt(pieces)) || 3
+  const total    = gridSize * gridSize
 
-  // ── Download state ────────────────────────────────────────────────────────
-  const [dlState, setDlState] = useState<DownloadState>("idle")
-
-  // Find the puzzle by ID and generate its share link on mount
-  useEffect(() => {
-    const foundPuzzle = puzzles.find((p) => p.id === resolvedParams.id)
-    if (foundPuzzle) {
-      setPuzzle(foundPuzzle)
-      const baseUrl = typeof window !== "undefined" ? window.location.origin : ""
-      const link    = `${baseUrl}/shared/${foundPuzzle.id}`
-      setShareLink(link)
-      if (!foundPuzzle.shareLink) {
-        updatePuzzle(foundPuzzle.id, { shareLink: link })
-      }
+  // Deterministic scramble offsets per piece index
+  const getPieceStyle = (i: number): React.CSSProperties => {
+    const s      = i * 7 + 3
+    const rotate = ((s % 7) - 3) * 2             // –6° … +6°
+    const tx     = ((s * 13) % 13) - 6           // –6px … +6px
+    const ty     = ((s * 17) % 13) - 6
+    const blur   = 4 + (s % 3) * 1.5              // 4 – 7 px
+    return {
+      transform: `translate(${tx}px, ${ty}px) rotate(${rotate}deg)`,
+      filter:    `blur(${blur}px)`,
     }
-  }, [resolvedParams.id, puzzles, updatePuzzle])
-
-  // Copy link to clipboard and show a brief "Copied!" confirmation
-  const handleCopyLink = async () => {
-    await navigator.clipboard.writeText(shareLink)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
   }
 
-  // ── handleDownload ────────────────────────────────────────────────────────
-  // Runs when the user picks a format from the picker.
-  // Transitions: picking → downloading → done → idle (after 2s)
-  const handleDownload = useCallback(
-    async (format: "image/jpeg" | "image/png") => {
-      if (!puzzle) return
-      setDlState("downloading")
+  return (
+    <div className="relative w-full" style={{ aspectRatio: "1 / 1" }}>
 
-      // Sanitise puzzle title for use as a filename
-      const safeFilename = puzzle.title
-        .toLowerCase()
-        .replace(/\s+/g, "-")
-        .replace(/[^a-z0-9-]/g, "")
-        || "puzzit-image"
+      {/* Grid */}
+      <div
+        className="absolute inset-0 grid gap-1 p-1 bg-background"
+        style={{
+          gridTemplateColumns: `repeat(${gridSize}, 1fr)`,
+          gridTemplateRows:    `repeat(${gridSize}, 1fr)`,
+        }}
+      >
+        {Array.from({ length: total }).map((_, i) => {
+          const col = i % gridSize
+          const row = Math.floor(i / gridSize)
+          // Position background so this cell shows only its slice
+          const bgX = gridSize === 1 ? 0 : (col / (gridSize - 1)) * 100
+          const bgY = gridSize === 1 ? 0 : (row / (gridSize - 1)) * 100
 
-      try {
-        await downloadImage(puzzle.image, safeFilename, format)
-        setDlState("done")
-        setTimeout(() => setDlState("idle"), 2000)
-      } catch (err) {
-        console.error("Download failed:", err)
-        setDlState("idle")
-      }
-    },
-    [puzzle]
+          return (
+            <div
+              key={i}
+              className="relative overflow-hidden rounded-md"
+              style={getPieceStyle(i)}
+            >
+              <Image
+                src={image}
+                alt=""
+                fill
+                sizes="15vw"
+                className="object-cover"
+                style={{
+                  objectPosition: `${bgX}% ${bgY}%`,
+                  // Scale up so each piece only shows its own section
+                  transform:      `scale(${gridSize})`,
+                  transformOrigin:`${bgX}% ${bgY}%`,
+                }}
+              />
+            </div>
+          )
+        })}
+      </div>
+
+      {/* Overlay */}
+      <div className="absolute inset-0 bg-black/45 rounded-sm" />
+
+      {/* Lock badge + hint */}
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+        <div
+          className="flex h-16 w-16 items-center justify-center rounded-full shadow-xl"
+          style={{ background: coralGradient, boxShadow: coralShadow }}
+        >
+          <Lock className="h-7 w-7 text-white" />
+        </div>
+        <p className="text-sm font-semibold text-white/90 tracking-wide">
+          Play to reveal
+        </p>
+      </div>
+
+      {/* Title pinned bottom-left */}
+      <div className="absolute bottom-4 left-4 right-4">
+        <h1 className="text-2xl font-semibold text-white drop-shadow-lg">
+          {title}
+        </h1>
+      </div>
+    </div>
   )
+}
 
-  // Format seconds → "m:ss"
+export default function SharedPuzzlePage({
+  params,
+}: {
+  params: Promise<{ id: string }>
+}) {
+  const resolvedParams            = use(params)
+  const router                    = useRouter()
+  const [puzzle, setPuzzle]       = useState<Puzzle | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [notFound, setNotFound]   = useState(false)
+
+  useEffect(() => {
+    async function fetchPuzzle() {
+      setIsLoading(true)
+      try {
+        const { data, error } = await supabase
+          .from("puzzles")
+          .select("*")
+          .eq("id", resolvedParams.id)
+          .single()
+
+        if (error || !data) {
+          console.error("SharedPage: puzzle not found", error)
+          setNotFound(true)
+          return
+        }
+        setPuzzle(rowToPuzzle(data))
+      } finally {
+        setIsLoading(false)
+      }
+    }
+    fetchPuzzle()
+  }, [resolvedParams.id])
+
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
     const secs = seconds % 60
     return `${mins}:${secs.toString().padStart(2, "0")}`
   }
 
-  // ── Loading state ─────────────────────────────────────────────────────────
-  if (!puzzle) {
+  if (isLoading) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+      <div className="mx-auto max-w-2xl space-y-4 animate-pulse">
+        <div className="h-8 w-24 rounded-lg bg-accent" />
+        <div className="overflow-hidden rounded-3xl border border-border bg-card">
+          <div className="aspect-square bg-accent" />
+          <div className="space-y-4 p-6">
+            <div className="h-6 w-48 rounded bg-accent" />
+            <div className="h-4 w-32 rounded bg-accent" />
+            <div className="h-12 rounded-xl bg-accent" />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (notFound || !puzzle) {
+    return (
+      <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-accent">
+          <PuzzleIcon className="h-8 w-8 text-muted-foreground" />
+        </div>
+        <h1 className="font-serif text-2xl font-semibold text-foreground">
+          Puzzle not found
+        </h1>
+        <p className="text-muted-foreground">
+          This link may have expired or the puzzle was deleted.
+        </p>
+        <Link href="/dashboard">
+          <Button className="rounded-full text-white" style={{ background: coralGradient, boxShadow: coralShadow }}>
+            Go to Dashboard
+          </Button>
+        </Link>
       </div>
     )
   }
@@ -177,138 +206,46 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
   return (
     <div className="mx-auto max-w-2xl">
 
-      {/* ── Back button ───────────────────────────────────────────────────── */}
       <div className="mb-8 flex items-center gap-4">
-        <Button variant="ghost" onClick={() => router.push("/dashboard")} className="gap-2">
+        <Button variant="ghost" onClick={() => router.back()} className="gap-2">
           <ArrowLeft className="h-4 w-4" />
           Back
         </Button>
       </div>
 
-      {/* ── Puzzle preview card ───────────────────────────────────────────── */}
       <div className="overflow-hidden rounded-3xl border border-border bg-card shadow-lg">
 
-        {/* ── Hero image with title overlay ─────────────────────────────────
-            Position relative so the download button can be absolutely placed
-            in the bottom-right corner of the image.
+        {/* ── Scrambled puzzle-piece hero ────────────────────────────────────
+            Image is sliced into the actual puzzle grid, each piece slightly
+            rotated, offset, and blurred. Lock badge sits centre.
         ──────────────────────────────────────────────────────────────────── */}
-        <div className="relative aspect-[16/9]">
-          <Image src={puzzle.image} alt={puzzle.title} fill className="object-cover" />
-
-          {/* Dark gradient overlay for legible text */}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-
-          {/* Title + metadata — bottom-left */}
-          <div className="absolute bottom-4 left-4 right-16">
-            <h1 className="text-2xl font-semibold text-white">{puzzle.title}</h1>
-            <div className="mt-2 flex items-center gap-4 text-white/80">
-              <span className="capitalize">{puzzle.difficulty}</span>
-              <span>{puzzle.pieces} pieces</span>
+        <div className="overflow-hidden rounded-t-3xl">
+          {puzzle.image ? (
+            <PuzzlePieceGrid
+              image={puzzle.image}
+              pieces={puzzle.pieces || 9}
+              title={puzzle.title}
+            />
+          ) : (
+            <div className="flex aspect-square w-full items-center justify-center bg-accent">
+              <PuzzleIcon className="h-16 w-16 text-muted-foreground" />
             </div>
-          </div>
-
-          {/* ── Download button — bottom-right of hero image ─────────────────
-              Three visual states:
-              • idle / picking → coral download icon button
-              • downloading    → white spinner
-              • done           → green checkmark
-
-              The format picker popover appears above the button when open.
-          ──────────────────────────────────────────────────────────────────── */}
-          <div className="absolute bottom-4 right-4">
-
-            {/* Spinner while download runs */}
-            {dlState === "downloading" && (
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20 backdrop-blur-sm">
-                <Loader2 className="h-5 w-5 animate-spin text-white" />
-              </div>
-            )}
-
-            {/* Green checkmark briefly after successful download */}
-            {dlState === "done" && (
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-green-500 shadow-lg">
-                <Check className="h-5 w-5 text-white" />
-              </div>
-            )}
-
-            {/* Idle or picker open — show coral download button */}
-            {(dlState === "idle" || dlState === "picking") && (
-              <div className="relative">
-
-                {/* ── Format picker popover ──────────────────────────────────
-                    Opens above the button when dlState === "picking".
-                    Two options: JPG (smaller) and PNG (lossless).
-                    Closes via the X button or after a format is selected.
-                ──────────────────────────────────────────────────────────── */}
-                {dlState === "picking" && (
-                  <div className="absolute bottom-12 right-0 z-20 w-40 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
-
-                    {/* Picker header */}
-                    <div className="flex items-center justify-between border-b border-border px-3 py-2">
-                      <span className="text-xs font-medium text-foreground">
-                        Choose format
-                      </span>
-                      <button
-                        onClick={() => setDlState("idle")}
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label="Close"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-
-                    {/* JPG — smaller file, good for sharing */}
-                    <button
-                      onClick={() => handleDownload("image/jpeg")}
-                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent"
-                    >
-                      <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                      <div>
-                        <div className="font-medium text-foreground">JPG</div>
-                        <div className="text-[10px] text-muted-foreground">
-                          Smaller file
-                        </div>
-                      </div>
-                    </button>
-
-                    {/* PNG — lossless, best quality */}
-                    <button
-                      onClick={() => handleDownload("image/png")}
-                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm transition-colors hover:bg-accent"
-                    >
-                      <ImageIcon className="h-3.5 w-3.5 text-muted-foreground" />
-                      <div>
-                        <div className="font-medium text-foreground">PNG</div>
-                        <div className="text-[10px] text-muted-foreground">
-                          Best quality
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-                )}
-
-                {/* Download trigger button — Sunrise Coral gradient */}
-                <button
-                  onClick={() =>
-                    setDlState(dlState === "picking" ? "idle" : "picking")
-                  }
-                  className="flex h-10 w-10 items-center justify-center rounded-full shadow-lg transition-transform hover:scale-110"
-                  style={{ background: coralGradient }}
-                  aria-label="Download image"
-                >
-                  <Download className="h-5 w-5 text-white" />
-                </button>
-              </div>
-            )}
-          </div>
+          )}
         </div>
 
-        {/* ── Best performance stats ─────────────────────────────────────────
-            Only rendered when the user has completed the puzzle at least once.
-        ──────────────────────────────────────────────────────────────────── */}
+        {/* Difficulty + piece count strip */}
+        <div className="flex items-center gap-3 border-b border-border px-6 py-3 text-sm text-muted-foreground">
+          <span className="capitalize font-medium text-foreground">{puzzle.difficulty}</span>
+          <span>·</span>
+          <span>{puzzle.pieces} pieces</span>
+        </div>
+
+        {/* Creator stats */}
         {(puzzle.bestTime || puzzle.bestMoves) && (
           <div className="border-b border-border bg-accent/30 p-6">
-            <h2 className="text-sm font-medium text-muted-foreground">Your Best Performance</h2>
+            <p className="text-sm font-medium text-muted-foreground">
+              Creator's best performance
+            </p>
             <div className="mt-4 flex items-center justify-center gap-8">
               {puzzle.bestTime && (
                 <div className="text-center">
@@ -324,7 +261,7 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
               {puzzle.bestMoves && (
                 <div className="text-center">
                   <div className="flex items-center justify-center gap-2">
-                    <Trophy className="h-5 w-5 text-primary" />
+                    <PuzzleIcon className="h-5 w-5 text-primary" />
                     <span className="text-2xl font-bold text-foreground">
                       {puzzle.bestMoves}
                     </span>
@@ -336,136 +273,26 @@ export default function SharePage({ params }: { params: Promise<{ id: string }> 
           </div>
         )}
 
-        {/* ── Share options panel ───────────────────────────────────────────── */}
-        <div className="space-y-6 p-6">
-
-          <div>
-            <h2 className="text-lg font-semibold text-foreground">Share This Puzzle</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Let friends and family enjoy this puzzle
-            </p>
-          </div>
-
-          {/* Privacy toggle */}
-          <div className="flex items-center justify-between rounded-2xl border border-border bg-accent/30 p-4">
-            <div className="flex items-center gap-3">
-              {isPrivate
-                ? <Lock  className="h-5 w-5 text-primary" />
-                : <Globe className="h-5 w-5 text-primary" />}
-              <div>
-                <div className="font-medium text-foreground">
-                  {isPrivate ? "Private Link" : "Public Link"}
-                </div>
-                <div className="text-sm text-muted-foreground">
-                  {isPrivate
-                    ? "Only people with the link can access"
-                    : "Anyone can find and play this puzzle"}
-                </div>
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsPrivate(!isPrivate)}
-              className="rounded-full"
-            >
-              {isPrivate ? "Make Public" : "Make Private"}
-            </Button>
-          </div>
-
-          {/* Share link + Copy button */}
-          <div className="space-y-3">
-            <label className="text-sm font-medium text-foreground">Share Link</label>
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <LinkIcon className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={shareLink}
-                  readOnly
-                  className="rounded-xl border-border bg-input pl-11 pr-4"
-                />
-              </div>
-              <Button
-                onClick={handleCopyLink}
-                className="rounded-xl px-4 text-white border-0"
-                style={{ background: coralGradient, boxShadow: coralShadow }}
-              >
-                {copied ? (
-                  <><Check className="mr-2 h-4 w-4" />Copied!</>
-                ) : (
-                  <><Copy className="mr-2 h-4 w-4" />Copy</>
-                )}
-              </Button>
-            </div>
-          </div>
-
-          {/* Quick Share buttons */}
-          <div className="space-y-3">
-            <label className="text-sm font-medium text-foreground">Quick Share</label>
-            <div className="grid grid-cols-3 gap-3">
-              <Button
-                variant="outline"
-                className="flex-col gap-2 rounded-xl border-border py-6"
-                onClick={() =>
-                  window.open(
-                    `mailto:?subject=Check out this puzzle: ${puzzle.title}&body=I created a puzzle for you! Play it here: ${shareLink}`,
-                    "_blank"
-                  )
-                }
-              >
-                <Mail className="h-5 w-5 text-primary" />
-                <span className="text-sm">Email</span>
-              </Button>
-              <Button
-                variant="outline"
-                className="flex-col gap-2 rounded-xl border-border py-6"
-                onClick={() =>
-                  window.open(
-                    `https://wa.me/?text=Check out this puzzle I made: ${puzzle.title} ${shareLink}`,
-                    "_blank"
-                  )
-                }
-              >
-                <MessageCircle className="h-5 w-5 text-green-500" />
-                <span className="text-sm">WhatsApp</span>
-              </Button>
-              <Button
-                variant="outline"
-                className="flex-col gap-2 rounded-xl border-border py-6"
-                onClick={() => {
-                  if (navigator.share) {
-                    navigator.share({
-                      title: puzzle.title,
-                      text: "Check out this puzzle I made!",
-                      url: shareLink,
-                    })
-                  }
-                }}
-              >
-                <Share2 className="h-5 w-5 text-blue-500" />
-                <span className="text-sm">More</span>
-              </Button>
-            </div>
-          </div>
-
-          {/* Bottom action buttons */}
-          <div className="flex gap-3 pt-4">
-            <Button
-              variant="outline"
-              onClick={() => router.push(`/play/${puzzle.id}`)}
-              className="flex-1 rounded-xl border-border py-6"
-            >
-              <Play className="mr-2 h-4 w-4" />
-              Play Again
-            </Button>
-            <Button
-              onClick={() => router.push("/create")}
-              className="flex-1 rounded-xl py-6 text-white border-0"
-              style={{ background: coralGradient, boxShadow: coralShadow }}
-            >
-              Create New Puzzle
-            </Button>
-          </div>
+        {/* CTA */}
+        <div className="p-6 space-y-4">
+          <p className="text-center text-muted-foreground">
+            Can you beat the creator's time? Give it a try!
+          </p>
+          <Button
+            onClick={() => router.push(`/shared/${puzzle.id}/play`)}
+            className="w-full rounded-xl py-6 text-white border-0 text-base"
+            style={{ background: coralGradient, boxShadow: coralShadow }}
+          >
+            <Play className="mr-2 h-5 w-5" fill="currentColor" />
+            Play This Puzzle
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => router.push("/create")}
+            className="w-full rounded-xl py-6 border-border"
+          >
+            Create Your Own Puzzle
+          </Button>
         </div>
       </div>
     </div>
