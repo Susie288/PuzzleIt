@@ -16,7 +16,8 @@ export interface Puzzle {
   bestMoves?: number
   shareLink?: string
   shareCode?: string
-  isPublic: boolean // ← controls RLS visibility for shared puzzles
+  isPublic: boolean
+  shareMessage?: string          // ← creator's custom message shown to guests
 }
 
 interface PuzzleContextType {
@@ -35,21 +36,22 @@ interface PuzzleContextType {
 const PuzzleContext = createContext<PuzzleContextType | undefined>(undefined)
 
 // ── Row → Puzzle mapper ────────────────────────────────────────────────────
-// Converts Supabase snake_case row → camelCase Puzzle type.
-// is_public defaults to false if the column returns null (older rows).
 function rowToPuzzle(row: Record<string, unknown>): Puzzle {
   return {
-    id:         row.id         as string,
-    title:      row.title      as string,
-    image:      row.image      as string,
-    createdAt:  new Date(row.created_at as string),
-    difficulty: row.difficulty as Puzzle["difficulty"],
-    pieces:     row.pieces     as number,
-    bestTime:   row.best_time  as number | undefined,
-    bestMoves:  row.best_moves as number | undefined,
-    shareLink:  row.share_link as string | undefined,
-    shareCode:  row.share_code as string | undefined,
-    isPublic:   (row.is_public as boolean) ?? false, // ← new field
+    id:           row.id         as string,
+    title:        row.title      as string,
+    image:        row.image      as string,
+    createdAt:    new Date(row.created_at as string),
+    difficulty:   row.difficulty as Puzzle["difficulty"],
+    pieces:       row.pieces     as number,
+    bestTime:     row.best_time  as number | undefined,
+    bestMoves:    row.best_moves as number | undefined,
+    shareLink:    row.share_link as string | undefined,
+    shareCode:    row.share_code as string | undefined,
+    isPublic:     (row.is_public as boolean) ?? false,
+    shareMessage: row.share_message != null        // ← ADD
+                    ? String(row.share_message)
+                    : undefined,
   }
 }
 
@@ -116,8 +118,6 @@ export function PuzzleProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // ── addPuzzle ─────────────────────────────────────────────────────────────
-  // is_public defaults to false on creation.
-  // The user can make it public later from the share page.
   const addPuzzle = async (
     puzzleData: Omit<Puzzle, "id" | "createdAt">
   ): Promise<Puzzle> => {
@@ -135,7 +135,7 @@ export function PuzzleProvider({ children }: { children: ReactNode }) {
         image:      puzzleData.image,
         difficulty: puzzleData.difficulty,
         pieces:     puzzleData.pieces,
-        is_public:  puzzleData.isPublic ?? false, // ← always insert with a value
+        is_public:  puzzleData.isPublic ?? false,
       })
       .select()
       .single()
@@ -151,23 +151,21 @@ export function PuzzleProvider({ children }: { children: ReactNode }) {
   }
 
   // ── updatePuzzle ──────────────────────────────────────────────────────────
-  // KEY ADDITION: isPublic → is_public so the share page privacy toggle
-  // actually persists to Supabase and the RLS policy takes effect.
   const updatePuzzle = async (
     id: string,
     updates: Partial<Puzzle>
   ): Promise<void> => {
     const dbUpdates: Record<string, unknown> = {}
-    if (updates.title      !== undefined) dbUpdates.title      = updates.title
-    if (updates.image      !== undefined) dbUpdates.image      = updates.image
-    if (updates.difficulty !== undefined) dbUpdates.difficulty = updates.difficulty
-    if (updates.pieces     !== undefined) dbUpdates.pieces     = updates.pieces
-    if (updates.bestTime   !== undefined) dbUpdates.best_time  = updates.bestTime
-    if (updates.bestMoves  !== undefined) dbUpdates.best_moves = updates.bestMoves
-    if (updates.shareLink  !== undefined) dbUpdates.share_link = updates.shareLink
-    if (updates.shareCode  !== undefined) dbUpdates.share_code = updates.shareCode
-    if (updates.isPublic   !== undefined) dbUpdates.is_public  = updates.isPublic
-    // ↑ this line was missing — without it, the privacy toggle never saved
+    if (updates.title        !== undefined) dbUpdates.title         = updates.title
+    if (updates.image        !== undefined) dbUpdates.image         = updates.image
+    if (updates.difficulty   !== undefined) dbUpdates.difficulty    = updates.difficulty
+    if (updates.pieces       !== undefined) dbUpdates.pieces        = updates.pieces
+    if (updates.bestTime     !== undefined) dbUpdates.best_time     = updates.bestTime
+    if (updates.bestMoves    !== undefined) dbUpdates.best_moves    = updates.bestMoves
+    if (updates.shareLink    !== undefined) dbUpdates.share_link    = updates.shareLink
+    if (updates.shareCode    !== undefined) dbUpdates.share_code    = updates.shareCode
+    if (updates.isPublic     !== undefined) dbUpdates.is_public     = updates.isPublic
+    if (updates.shareMessage !== undefined) dbUpdates.share_message = updates.shareMessage  // ← ADD
 
     // Optimistic update — UI responds instantly before Supabase confirms
     setPuzzles((prev) =>
@@ -226,9 +224,7 @@ export function PuzzleProvider({ children }: { children: ReactNode }) {
     return code
   }
 
-  // ── getPuzzleByShareCode ───────────────────────────────────────────────────
-  // Queries Supabase directly — works for any user on any device.
-  // The "Anyone can view public puzzles" RLS policy allows reads when is_public = true.
+  // ── getPuzzleByShareCode ──────────────────────────────────────────────────
   const getPuzzleByShareCode = async (code: string): Promise<Puzzle | null> => {
     const { data, error } = await supabase
       .from("puzzles")

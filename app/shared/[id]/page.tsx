@@ -24,9 +24,10 @@ function rowToPuzzle(row: Record<string, unknown>): Puzzle {
     pieces:     Number(row.pieces     ?? 9),
     bestTime:   row.best_time  != null ? Number(row.best_time)  : undefined,
     bestMoves:  row.best_moves != null ? Number(row.best_moves) : undefined,
-    shareLink:  row.share_link  != null ? String(row.share_link)  : undefined,
-    shareCode:  row.share_code  != null ? String(row.share_code)  : undefined,
-    isPublic:   Boolean(row.is_public ?? false),
+    shareLink:    row.share_link    != null ? String(row.share_link)    : undefined,
+    shareCode:    row.share_code    != null ? String(row.share_code)    : undefined,
+    shareMessage: row.share_message != null ? String(row.share_message) : undefined,
+    isPublic:     Boolean(row.is_public ?? false),
   }
 }
 
@@ -275,6 +276,27 @@ export default function SharedPuzzlePage({
 
         {/* CTA */}
         <div className="p-6 space-y-4">
+
+          {/* Creator's personal message — shown only if set */}
+          {puzzle.shareMessage && (
+            <div className="flex gap-3 rounded-2xl border border-border bg-accent/30 p-4">
+              <div
+                className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white text-xs font-bold"
+                style={{ background: "linear-gradient(135deg, #FF5252, #FF8A65)" }}
+              >
+                ✉
+              </div>
+              <div>
+                <p className="text-xs font-medium text-muted-foreground mb-1">
+                  Message from the creator
+                </p>
+                <p className="text-sm text-foreground leading-relaxed">
+                  {puzzle.shareMessage}
+                </p>
+              </div>
+            </div>
+          )}
+
           <p className="text-center text-muted-foreground">
             Can you beat the creator's time? Give it a try!
           </p>

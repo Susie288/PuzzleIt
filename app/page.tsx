@@ -7,30 +7,18 @@ import { LandingPuzzleDemo } from "@/components/landing-puzzle-demo"
 export default function LandingPage() {
   return (
     <div className="min-h-screen bg-background">
-      {/* Header */}
+
+      {/* ── Header ────────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-50 w-full border-b border-border/50 bg-background/80 backdrop-blur-md">
         <div className="container mx-auto flex h-16 items-center justify-between px-4">
           <Link href="/" className="flex items-center gap-2">
-            <Image
-              src="/puzzit_icon.png"
-              alt="Puzzit logo"
-              width={36}
-              height={36}
-              className="rounded-xl"
-            />
+            <Image src="/puzzit_icon.png" alt="Puzzit logo" width={36} height={36} className="rounded-xl" />
             <span className="text-xl font-bold italic font-sans text-foreground">PuzzleIt</span>
           </Link>
           <nav className="hidden items-center gap-6 md:flex">
-            <Link href="#features" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
-              Features
-            </Link>
-            
-            <Link href="#how-it-works" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
-              How It Works
-            </Link>
-            <Link href="/login" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
-              Sign In
-            </Link>
+            <Link href="#features" className="text-sm text-muted-foreground transition-colors hover:text-foreground">Features</Link>
+            <Link href="#how-it-works" className="text-sm text-muted-foreground transition-colors hover:text-foreground">How It Works</Link>
+            <Link href="/login" className="text-sm text-muted-foreground transition-colors hover:text-foreground">Sign In</Link>
             <Link href="/signup">
               <Button className="rounded-full bg-gradient-to-r from-[#FF5252] to-[#FF8A65] text-white shadow-lg shadow-[#FF5252]/25 transition-all hover:shadow-xl hover:shadow-[#FF5252]/30">
                 Get Started
@@ -45,29 +33,25 @@ export default function LandingPage() {
         </div>
       </header>
 
-      {/* Hero Section */}
+      {/* ── Hero ──────────────────────────────────────────────────────────── */}
       <section className="relative overflow-hidden px-4 py-20 md:py-32">
         <div className="absolute inset-0 -z-10 bg-gradient-to-b from-[#FF5252]/10 to-transparent" />
         <div className="absolute left-1/4 top-20 -z-10 h-72 w-72 rounded-full bg-[#FF5252]/10 blur-3xl" />
         <div className="absolute right-1/4 bottom-20 -z-10 h-72 w-72 rounded-full bg-[#FFD54F]/10 blur-3xl" />
-
         <div className="container mx-auto text-center">
           <div className="mx-auto inline-flex items-center gap-2 rounded-full bg-[#FF5252]/10 px-4 py-2 text-sm text-[#FF5252]">
             <Sparkles className="h-4 w-4" />
             <span>Upload any image. Build a puzzle. Share the fun.</span>
           </div>
-
           <h1 className="mx-auto mt-6 max-w-4xl font-serif text-4xl font-semibold leading-tight text-foreground md:text-6xl md:leading-tight text-balance">
             Turn Any Photo Into a{" "}
             <span className="bg-gradient-to-r from-[#FF5252] to-[#FFD54F] bg-clip-text text-transparent">
               Shareable Puzzle
             </span>
           </h1>
-
           <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground text-pretty">
             Upload any image, instantly generate an interactive puzzle, and share a link for anyone to play — no app download needed.
           </p>
-
           <div className="mt-10 flex flex-col items-center justify-center gap-4 sm:flex-row">
             <Link href="/signup">
               <Button size="lg" className="group w-full rounded-full bg-gradient-to-r from-[#FF5252] to-[#FF8A65] px-8 text-white shadow-lg shadow-[#FF5252]/25 transition-all hover:shadow-xl hover:shadow-[#FF5252]/30 sm:w-auto">
@@ -81,15 +65,13 @@ export default function LandingPage() {
               </Button>
             </Link>
           </div>
-
-          {/* Hero Image - Interactive Puzzle Demo */}
           <div className="mx-auto mt-16 max-w-4xl">
             <LandingPuzzleDemo />
           </div>
         </div>
       </section>
 
-      {/* Features Section */}
+      {/* ── Features ──────────────────────────────────────────────────────── */}
       <section id="features" className="px-4 py-20 md:py-32">
         <div className="container mx-auto">
           <div className="text-center">
@@ -100,7 +82,6 @@ export default function LandingPage() {
               Simple tools to upload, customize, and share your puzzles with anyone
             </p>
           </div>
-
           <div className="mt-16 grid gap-8 md:grid-cols-3">
             <div className="group rounded-3xl border border-border bg-card p-8 shadow-sm transition-all hover:shadow-lg">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF5252] to-[#FF8A65]">
@@ -111,7 +92,6 @@ export default function LandingPage() {
                 Drag and drop any photo — a selfie, a meme, a landscape. We support all major image formats instantly.
               </p>
             </div>
-
             <div className="group rounded-3xl border border-border bg-card p-8 shadow-sm transition-all hover:shadow-lg">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FF8A65] to-[#FFD54F]">
                 <Puzzle className="h-7 w-7 text-white" />
@@ -121,7 +101,6 @@ export default function LandingPage() {
                 Choose difficulty levels from easy to challenging. Perfect for all ages and skill levels.
               </p>
             </div>
-
             <div className="group rounded-3xl border border-border bg-card p-8 shadow-sm transition-all hover:shadow-lg">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#FFD54F] to-[#FF8A65]">
                 <Share2 className="h-7 w-7 text-white" />
@@ -135,7 +114,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* How It Works */}
+      {/* ── How It Works ──────────────────────────────────────────────────── */}
       <section id="how-it-works" className="bg-[#FF5252]/5 px-4 py-20 md:py-32">
         <div className="container mx-auto">
           <div className="text-center">
@@ -146,12 +125,11 @@ export default function LandingPage() {
               Three simple steps to transform any photo into an interactive experience
             </p>
           </div>
-
           <div className="mt-16 grid gap-8 md:grid-cols-3">
             {[
-              { step: "01", title: "Upload Photo", desc: "Choose any photo from your device or cloud storage" },
-              { step: "02", title: "Customize", desc: "Select difficulty, apply enhancements, and preview" },
-              { step: "03", title: "Share & Play", desc: "Get a link to share or start playing immediately" },
+              { step: "01", title: "Upload Photo",   desc: "Choose any photo from your device or cloud storage" },
+              { step: "02", title: "Customize",      desc: "Select difficulty, apply enhancements, and preview" },
+              { step: "03", title: "Share & Play",   desc: "Get a link to share or start playing immediately" },
             ].map((item) => (
               <div key={item.step} className="relative text-center">
                 <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-[#FF5252] to-[#FFD54F] text-2xl font-bold text-white shadow-lg shadow-[#FF5252]/25">
@@ -165,7 +143,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* CTA Section */}
+      {/* ── CTA ───────────────────────────────────────────────────────────── */}
       <section className="px-4 py-20 md:py-32">
         <div className="container mx-auto">
           <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#FF5252] to-[#FFD54F] px-8 py-16 text-center md:px-16">
@@ -187,37 +165,54 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Footer */}
+      {/* ── Footer ────────────────────────────────────────────────────────────
+          Updated to include "Built by Susie.dev" signature with Sunrise Coral
+          gradient text, matching the auth and dashboard layout footers.
+          © year auto-updates via new Date().getFullYear().
+      ──────────────────────────────────────────────────────────────────────── */}
       <footer className="border-t border-border bg-card px-4 py-12">
         <div className="container mx-auto">
+
+          {/* Top row — logo + nav links */}
           <div className="flex flex-col items-center justify-between gap-6 md:flex-row">
             <div className="flex items-center gap-2">
-              <Image
-                src="/puzzit_icon.png"
-                alt="PuzzIt logo"
-                width={36}
-                height={36}
-                className="rounded-xl"
-              />
-              <span className="text-xl font-semibold text-foreground">PuzzIt</span>
+              <Image src="/puzzit_icon.png" alt="PuzzIt logo" width={36} height={36} className="rounded-xl" />
+              <span className="text-xl font-semibold text-foreground">PuzzleIt</span>
             </div>
             <div className="flex items-center gap-8">
-              <Link href="/privacy" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
-                Privacy
-              </Link>
-              <Link href="/terms" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
-                Terms
-              </Link>
-              <Link href="/contact" className="text-sm text-muted-foreground transition-colors hover:text-foreground">
-                Contact
-              </Link>
+              <Link href="/privacy" className="text-sm text-muted-foreground transition-colors hover:text-foreground">Privacy</Link>
+              <Link href="/terms"   className="text-sm text-muted-foreground transition-colors hover:text-foreground">Terms</Link>
+              <Link href="/contact" className="text-sm text-muted-foreground transition-colors hover:text-foreground">Contact</Link>
             </div>
           </div>
-          <div className="mt-8 text-center text-sm text-muted-foreground">
-            © 2025 PuzzleIt. Turn any image into a puzzle.
+
+          {/* Bottom row — copyright + Built by Susie.dev */}
+          <div className="mt-8 flex flex-col items-center gap-1 text-center">
+            <p className="text-sm text-muted-foreground">
+              © {new Date().getFullYear()} PuzzleIt. Turn any image into a puzzle.
+            </p>
+            <p className="flex items-center gap-1.5 text-sm">
+              <span className="text-muted-foreground">Built by</span>
+              <a
+                href="https://susie.dev"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold transition-opacity hover:opacity-80"
+                style={{
+                  background: "linear-gradient(to right, #FF5252, #FF8A65)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                  backgroundClip: "text",
+                }}
+              >
+                Susie.dev
+              </a>
+            </p>
           </div>
+
         </div>
       </footer>
+
     </div>
   )
 }
