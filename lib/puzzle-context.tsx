@@ -48,7 +48,7 @@ function rowToPuzzle(row: Record<string, unknown>): Puzzle {
     bestMoves:    row.best_moves as number | undefined,
     shareLink:    row.share_link as string | undefined,
     shareCode:    row.share_code as string | undefined,
-    isPublic:     (row.is_public as boolean) ?? false,
+    isPublic:     (row.is_public as boolean) ?? true,  // ← default true for existing rows
     shareMessage: row.share_message != null        // ← ADD
                     ? String(row.share_message)
                     : undefined,
@@ -135,7 +135,7 @@ export function PuzzleProvider({ children }: { children: ReactNode }) {
         image:      puzzleData.image,
         difficulty: puzzleData.difficulty,
         pieces:     puzzleData.pieces,
-        is_public:  puzzleData.isPublic ?? false,
+        is_public:  puzzleData.isPublic ?? true,  // ← default true so shared links work immediately
       })
       .select()
       .single()
