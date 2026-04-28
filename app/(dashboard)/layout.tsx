@@ -118,10 +118,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <p className="mt-1 flex items-center justify-center gap-1.5 text-sm">
           <span className="text-muted-foreground">Built by</span>
           <a
-            href="https://susie.dev"
+            href="https://susie.dev" 
             target="_blank"
             rel="noopener noreferrer"
-            className="font-semibold transition-opacity hover:opacity-80"
+            className= "font-semibold italic transition-opacity hover:opacity-80"
             style={{
               background: "linear-gradient(to right, #FF5252, #FF8A65)",
               WebkitBackgroundClip: "text",
