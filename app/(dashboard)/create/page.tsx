@@ -153,7 +153,7 @@ export default function CreatePuzzlePage() {
         image,
         difficulty,
         pieces: selectedDifficulty.pieces,
-        isPublic: false
+        isPublic: true
       })
 
       // Set the puzzle in context so the play page can access it immediately
